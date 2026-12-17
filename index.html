@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14532d">
+<title>Мой бюджет</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{font:16px system-ui,sans-serif;margin:0 auto;max-width:480px;padding:16px}
+.card{border:1px solid #8886;border-radius:14px;padding:14px;margin-bottom:12px}
+.big{font-size:32px;font-weight:700}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center}
+input,select,button{font:inherit;width:100%;padding:12px;margin-top:8px;border-radius:10px;border:1px solid #8888}
+button{cursor:pointer}
+.main{background:#15803d;color:#fff;border:0;font-weight:700}
+.del{width:auto;margin:0;padding:6px 10px}
+small{opacity:.65}
+.plus{color:#16a34a}.minus{color:#dc2626}
+li{list-style:none;padding:10px 0;border-bottom:1px solid #8884}
+ul{padding:0;margin:0}
+li div:first-child{overflow-wrap:anywhere;min-width:0}
+.sum{white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="card">
+  <small>Свободные деньги</small><div class="big" id="free">0</div>
+  <div class="row"><span>В накоплениях</span><b id="sav">0</b></div>
+  <div class="row"><span>Всего</span><b id="all">0</b></div>
+</div>
+
+<form class="card" id="f">
+  <select id="type">
+    <option value="expense">Трата</option>
+    <option value="income">Поступление / начальный баланс</option>
+    <option value="save">Отложить в накопления</option>
+    <option value="unsave">Взять из накоплений</option>
+    <option value="savstart">Накопления, которые уже есть</option>
+  </select>
+  <input id="amount" inputmode="decimal" placeholder="Сумма" autocomplete="off">
+  <input id="note" placeholder="Что и куда" autocomplete="off">
+  <button class="main">Добавить</button>
+</form>
+
+<div class="card"><b>История</b><ul id="list"></ul></div>
+
+<button id="exp">Сохранить резервную копию</button>
+<button id="imp">Восстановить из копии</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+
+<script>
+const KEY='budget_v1';
+const NAMES={expense:'Трата',income:'Поступление',save:'В накопления',unsave:'Из накоплений',savstart:'Накопления'};
+const $=id=>document.getElementById(id);
+let items=[];
+try{items=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+
+// суммы хранятся в копейках, чтобы не было ошибок округления
+const fmt=c=>(c/100).toLocaleString('ru-RU',{maximumFractionDigits:2});
+function totals(list){
+  let free=0,sav=0;
+  for(const {type,sum} of list){
+    if(type==='income')free+=sum;
+    if(type==='expense')free-=sum;
+    if(type==='save'){free-=sum;sav+=sum}
+    if(type==='unsave'){free+=sum;sav-=sum}
+    if(type==='savstart')sav+=sum;
+  }
+  return {free,sav};
+}
+function store(){
+  try{localStorage.setItem(KEY,JSON.stringify(items))}
+  catch(e){alert('Не удалось сохранить данные в этом браузере')}
+}
+function render(){
+  const t=totals(items);
+  $('free').textContent=fmt(t.free);
+  $('sav').textContent=fmt(t.sav);
+  $('all').textContent=fmt(t.free+t.sav);
+  $('list').textContent='';
+  [...items].reverse().forEach(it=>{
+    const li=document.createElement('li');li.className='row';
+    const left=document.createElement('div');
+    const name=document.createElement('div');name.textContent=it.note||NAMES[it.type];
+    const info=document.createElement('small');
+    info.textContent=NAMES[it.type]+' · '+new Date(it.date).toLocaleDateString('ru-RU');
+    left.append(name,info);
+    const right=document.createElement('div');right.className='row';
+    const s=document.createElement('b');
+    const sign=it.type==='expense'?'−':(it.type==='income'||it.type==='savstart')?'+':'';
+    s.className='sum '+(sign==='−'?'minus':sign?'plus':'');
+    s.textContent=sign+fmt(it.sum);
+    const d=document.createElement('button');d.className='del';d.textContent='✕';
+    d.onclick=()=>{if(confirm('Удалить запись?')){items=items.filter(x=>x!==it);store();render()}};
+    right.append(s,d);li.append(left,right);$('list').append(li);
+  });
+}
+$('f').onsubmit=e=>{
+  e.preventDefault();
+  const sum=Math.round(Number($('amount').value.replace(/\s/g,'').replace(',','.'))*100);
+  if(!(sum>0))return alert('Введите сумму больше нуля');
+  const type=$('type').value,t=totals(items);
+  if(type==='unsave'&&sum>t.sav)return alert('В накоплениях меньше этой суммы');
+  if(type==='save'&&sum>t.free)return alert('Свободных денег меньше этой суммы');
+  items.push({type,sum,note:$('note').value.trim(),date:Date.now()});
+  store();render();
+  $('amount').value='';$('note').value='';
+};
+$('exp').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(items)],{type:'application/json'}));
+  a.download='budget-backup.json';a.click();
+};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const data=JSON.parse(await f.text());
+    if(!Array.isArray(data)||!data.every(x=>x&&NAMES[x.type]&&Number.isFinite(x.sum)))throw 0;
+    if(confirm('Заменить текущие записи копией?')){items=data;store();render()}
+  }catch(err){alert('Это не файл резервной копии')}
+  e.target.value='';
+};
+render();
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
